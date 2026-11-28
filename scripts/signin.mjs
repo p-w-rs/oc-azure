@@ -11,7 +11,7 @@ const id = args[0] && !args[0].startsWith("--") ? args[0] : undefined
 if (!id) { console.error("Usage: pixi run signin <account> [--tenant contoso.com] [--device]"); process.exit(2) }
 
 const service = await AzureService.open(pluginDataDir("oc-azure", process.env.OC_AZURE_DATA_DIR || undefined))
-await service.tools.ensure(line => console.log(line))
+await service.azCommand(line => console.log(line))
 let account = await service.store.get(id)
 if (!account || option("--tenant")) account = await service.store.put(normalizeAccount({ ...mergeAccount(account, {}), id, ...(option("--tenant") && { tenant: option("--tenant") }) }))
 const state = await service.startSignIn(account, { ...(args.includes("--device") && { device: true }) })

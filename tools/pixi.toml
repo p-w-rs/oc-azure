@@ -1,9 +1,14 @@
+# oc-azure's own command-line tools: installed with Pixi into the plugin's data folder, never system-wide.
 [workspace]
 name = "oc-azure-tools"
 channels = ["conda-forge"]
 platforms = ["osx-arm64", "osx-64", "linux-64", "linux-aarch64"]
+
 [dependencies]
 python = "3.12.*"
+openssh = "10.*"
+rsync = "3.*"
+
 [pypi-dependencies]
 azure-cli = "==2.92.0"
 

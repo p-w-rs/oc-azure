@@ -43,11 +43,17 @@ if (process.argv.includes("--snapshot")) {
   await verifyRelease(pluginPath)
   console.log(`Using snapshot ${pluginPath}`)
 }
+// The plugin's own Azure CLI, ssh and rsync, from the loaded copy's tools/ (what the installer does), shared with the tests.
+const { ToolEnv } = await import("oc-secure-kit")
+const toolsDir = path.join(root, ".local", "test-tools")
+const ownTools = new ToolEnv({ plugin: "oc-azure", manifestDir: path.join(pluginPath, "tools"), dir: toolsDir })
+await ownTools.ensure(line => console.log(line))
+const ownSsh = path.join(await ownTools.root(), "shims", "ssh")
 
 const calls = [
   { name: "azure_account_upsert", input: { id: "work", tenant: "acme.example", label: "Work" } },
   { name: "azure_signin", input: { account: "work", wait: 30 } },
-  { name: "shell", input: { description: "Who am I", command: "az account show --query user.name -o tsv" } },
+  { name: "shell", input: { description: "Who am I", command: "command -v ssh; az account show --query user.name -o tsv" } },
   { name: "shell", input: { description: "Token", command: "az account get-access-token" } },
   { name: "shell", input: { description: "Create a VM", command: "az vm create -g rg-me -n scratch1 --image Ubuntu2404 --size Standard_B2s" } },
   { name: "shell", input: { description: "Plain command", command: "env | grep -c '^AZURE_CONFIG_DIR=' || true" } },
@@ -87,7 +93,7 @@ const server = createServer(async (req, res) => {
 await new Promise(resolve => server.listen(0, "127.0.0.1", resolve))
 await writeFile(path.join(home, "config", "opencode", "opencode.json"), JSON.stringify({
   $schema: "https://opencode.ai/config.json", model: "probe/probe",
-  plugins: [{ package: pluginPath, options: { azPath: fakeAz.az, pricesUrl: fakeAz.pricesUrl } }],
+  plugins: [{ package: pluginPath, options: { azPath: fakeAz.az, pricesUrl: fakeAz.pricesUrl, toolsDirectory: toolsDir } }],
   providers: { probe: {
     package: "@opencode/ai/providers/openai-compatible",
     settings: { baseURL: `http://127.0.0.1:${server.address().port}/v1`, apiKey: "synthetic-not-a-secret" },
@@ -121,6 +127,7 @@ try {
   const all = toolResults.join("\n")
   assert.match(all, /"status": "done"/, "sign-in completed")
   assert.match(all, /pat@acme\.example/, "the agent's az was signed in")
+  assert.ok(all.includes(ownSsh), `az commands get the plugin's own tools first on PATH (${ownSsh})`)
   assert.doesNotMatch(all, /eyJfake/, "tokens the CLI printed are masked")
   assert.match(all, /scratch1/, "billable create ran after the prompt was approved")
   assert.match(toolResults.at(-1), /^0\b|"0\\n|\b0\n/, "a plain command gets nothing")

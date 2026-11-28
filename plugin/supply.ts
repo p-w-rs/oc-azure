@@ -1,4 +1,4 @@
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { exitCode, RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
 import { classifyAz, findAzCalls, SSH_KEY, vmAlias, type Account, type VmSummary } from "./model.js"
 import { publicKeyOf, TOKEN_PATTERNS, type AzureService } from "./service.js"
@@ -39,16 +39,21 @@ export async function prepareCommand(service: AzureService, command: string, cal
   })
   const runDir = await RunDir.create(join(service.dir, "run"))
   let onDone: (() => Promise<void>) | undefined
+  // The plugin's own az, ssh, scp, sftp and rsync first on this command's PATH (installed in the background if needed).
+  const shims = await service.tools.shims().catch(() => undefined)
+  // The azPath option (tests) stands in for the plugin's own az in commands too.
+  const override = calls.length && service.azOverride
+    ? dirname(await runDir.write(join("bin", "az"), `#!/bin/sh\nexec '${service.azOverride.replace(/'/g, `'\\''`)}' "$@"\n`, 0o700))
+    : undefined
+  if (!shims) notes.push(calls.length && !override
+    ? "The Azure CLI is still being installed for oc-azure (one time, a few minutes); try again shortly."
+    : "oc-azure is still installing its own ssh and rsync (one time, a few minutes); this command used the ones on this computer, if any.")
+  const path = [override, shims].filter((dir): dir is string => !!dir)
 
   if (calls.length) {
     let account: Account | undefined
     try { account = await service.pick(named) } catch (error) { notes.push((error as Error).message) }
     env.AZURE_CORE_COLLECT_TELEMETRY = "no"
-    env.PATH = `${service.tools.shimDir}:${process.env.PATH ?? ""}`
-    if (!(await service.tools.ready())) {
-      notes.push("The Azure CLI is still being installed for oc-azure (one time, a few minutes); try again shortly.")
-      void service.tools.ensure().catch(() => {})
-    }
     // Always isolate: without permission the command runs signed out instead of falling back to another login.
     env.AZURE_CONFIG_DIR = runDir.file("azure")
     if (account) {
@@ -92,7 +97,7 @@ export async function prepareCommand(service: AzureService, command: string, cal
     if (!aliases.length) notes.push(`No VM alias is named in this command; $${SSH_CONFIG_VAR} is empty. azure_list shows the aliases (az-<account>-<vm>).`)
     env[SSH_CONFIG_VAR] = await runDir.write("ssh_config", renderVmConfig(entries, { keysDir: runDir.file("keys"), knownHosts: join(service.dir, "known_hosts") }))
   }
-  return { env, notes, secrets, runDir, mask: TOKEN_PATTERNS, ...(onDone && { onDone }) }
+  return { env, notes, secrets, runDir, mask: TOKEN_PATTERNS, ...(onDone && { onDone }), ...(path.length && { path }) }
 }
 
 /** Tip after a failed command that used VM aliases without the plugin's config. */

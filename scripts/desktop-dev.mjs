@@ -101,7 +101,7 @@ if (command === "start") {
   const fakeAz = await startFakeAz({ vms: [{ name: "dev-box", rg: "rg-dev", sub: "dev", size: "Standard_B2s", power: "VM running", ip: "10.1.2.3" }] })
   const configFile = path.join(profile, "config/opencode/opencode.json")
   const written = JSON.parse(await readFile(configFile, "utf8"))
-  written.plugins = [{ package: root, options: { azPath: fakeAz.az, pricesUrl: fakeAz.pricesUrl } }]
+  written.plugins = [{ package: root, options: { azPath: fakeAz.az, pricesUrl: fakeAz.pricesUrl, toolsDirectory: path.join(root, ".local", "test-tools") } }]
   await writeFile(configFile, JSON.stringify(written, null, 2))
   await writeFile(path.join(stateDir, "fake-az.json"), JSON.stringify({ az: fakeAz.az }))
   const child = spawn(APP, ["--remote-debugging-port=0"], { env, cwd: path.join(profile, "workspace"), detached: true, stdio: ["ignore", "pipe", "pipe"] })

@@ -72,7 +72,7 @@ export function createTools(service: AzureService): ToolDefinition[] {
             ...(discovery?.error && { problem: discovery.error }), ...(settings.defaultAccount === account.id && { default: true }), youMay: may,
           }
         }))
-        return json({ accounts, cli: (await service.tools.ready()) ? "ready" : "not installed yet (installs on first use)", usage: USAGE })
+        return json({ accounts, cli: (await service.azReady()) ? "ready" : "not installed yet (installs on first use)", usage: USAGE })
       },
     },
     {

@@ -1,11 +1,10 @@
 import { execFile, spawn } from "node:child_process"
-import { createHash } from "node:crypto"
-import { access, copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
-import { homedir, tmpdir } from "node:os"
+import { copyFile, mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { tmpdir } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
-import { PolicyStore, Redactor, RunDir, Serial, Vault, type PermissionBridge } from "oc-secure-kit"
+import { PolicyStore, Redactor, RunDir, Serial, ToolEnv, Vault, type PermissionBridge } from "oc-secure-kit"
 import { SP_SECRET, SSH_KEY, TOKEN_CACHE, type Account, type Discovery, type VmSummary } from "./model.js"
 import { AccountStore } from "./store.js"
 
@@ -16,6 +15,7 @@ export const TOKEN_PATTERNS = [/eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za
 /** Non-secret CLI state kept per account between commands (subscriptions, defaults, command index). */
 const KEEP = ["azureProfile.json", "config", "clouds.config", "commandIndex.json", "versionCheck.json", "msal_http_cache.bin", "extensionIndex.json", "helpIndex.json"]
 const CACHE_FILE = "msal_token_cache.json"
+/** The plugin's own Azure CLI, ssh, scp, sftp and rsync: a locked Pixi environment described in tools/ next to the plugin. */
 const TOOLS_DIR = fileURLToPath(new URL("../tools/", import.meta.url))
 
 export interface SignInState {
@@ -31,60 +31,15 @@ export interface SignInState {
 
 export interface AzResult { readonly code: number | null; readonly stdout: string; readonly stderr: string }
 
-/** Finds pixi for installing the Azure CLI. */
-async function findPixi(): Promise<string | undefined> {
-  const candidates = [
-    ...(process.env.PATH ?? "").split(delimiter).map(dir => join(dir, "pixi")),
-    join(homedir(), ".pixi", "bin", "pixi"), "/opt/local/bin/pixi", "/usr/local/bin/pixi", "/opt/homebrew/bin/pixi",
-  ]
-  for (const candidate of candidates) { try { await access(candidate); return candidate } catch {} }
-  return undefined
-}
-
-/** The plugin's own Azure CLI: installed with pixi into the data directory from the bundled, locked manifest. */
-export class AzTools {
-  #installing?: Promise<string>
-  constructor(readonly dir: string, private readonly override?: string) {}
-
-  get shimDir(): string { return join(this.dir, "bin") }
-  get az(): string { return this.override ?? join(this.shimDir, "az") }
-
-  async stamp(): Promise<string> {
-    const [manifest, lock] = await Promise.all([readFile(join(TOOLS_DIR, "pixi.toml"), "utf8"), readFile(join(TOOLS_DIR, "pixi.lock"), "utf8")])
-    return createHash("sha256").update(manifest).update(lock).digest("hex").slice(0, 16)
-  }
-
-  async ready(): Promise<boolean> {
-    if (this.override) return true
-    try { return (await readFile(join(this.dir, "installed"), "utf8")).trim() === await this.stamp() } catch { return false }
-  }
-
-  /** Installs (or updates) the CLI; resolves with the az path. Safe to call repeatedly. */
-  ensure(log: (line: string) => void = () => {}): Promise<string> {
-    this.#installing ??= (async () => {
-      if (await this.ready()) return this.az
-      const pixi = await findPixi()
-      if (!pixi) throw new Error("pixi is needed to install the Azure CLI (https://pixi.sh); install it, then run: pixi run tools in the oc-azure folder")
-      await mkdir(this.dir, { recursive: true })
-      for (const file of ["pixi.toml", "pixi.lock"]) await copyFile(join(TOOLS_DIR, file), join(this.dir, file))
-      log("Installing the Azure CLI (about 300 MB, once)…")
-      await run(pixi, ["install", "--locked", "--manifest-path", join(this.dir, "pixi.toml")], { timeout: 30 * 60_000, maxBuffer: 16 * 1024 * 1024 })
-      const python = join(this.dir, ".pixi", "envs", "default", "bin", "python")
-      await mkdir(this.shimDir, { recursive: true })
-      await writeFile(this.az, `#!/bin/sh\n# oc-azure: the plugin's pinned Azure CLI.\nexec "${python}" -W ignore -m azure.cli "$@"\n`, { mode: 0o755 })
-      await writeFile(join(this.dir, "installed"), await this.stamp())
-      log("Azure CLI installed.")
-      return this.az
-    })().finally(() => { this.#installing = undefined })
-    return this.#installing
-  }
-}
-
 /** Accounts, vault, permissions, sign-in, the CLI and per-command credentials for one data directory. */
 export class AzureService {
   readonly redactor = new Redactor()
   readonly signIns = new Map<string, SignInState>()
-  readonly tools: AzTools
+  /** The plugin's own Azure CLI, ssh, scp, sftp and rsync (a locked Pixi environment described in tools/). */
+  readonly tools: ToolEnv
+  /** An az to run instead of the plugin's own (tests). */
+  readonly azOverride?: string
+  readonly #customTools: boolean
   #bridge?: PermissionBridge
   #redactorStale = false
   #saving = new Map<string, Serial>()
@@ -95,14 +50,16 @@ export class AzureService {
     readonly store: AccountStore,
     readonly vault: Vault,
     readonly policy: PolicyStore,
-    options: { azPath?: string; pricesUrl?: string },
+    options: { azPath?: string; pricesUrl?: string; toolsDir?: string },
   ) {
-    this.tools = new AzTools(join(dir, "tools"), options.azPath)
+    this.tools = new ToolEnv({ plugin: PLUGIN_ID, manifestDir: TOOLS_DIR, dir: options.toolsDir ?? join(dir, "tools") })
+    this.#customTools = !!options.toolsDir
+    if (options.azPath) this.azOverride = options.azPath
     this.pricesUrl = options.pricesUrl ?? "https://prices.azure.com/api/retail/prices"
   }
   readonly pricesUrl: string
 
-  static async open(dir: string, options: { azPath?: string; pricesUrl?: string } = {}): Promise<AzureService> {
+  static async open(dir: string, options: { azPath?: string; pricesUrl?: string; toolsDir?: string } = {}): Promise<AzureService> {
     const [store, vault, policy] = await Promise.all([AccountStore.open(dir), Vault.open({ dir, plugin: PLUGIN_ID }), PolicyStore.open(dir)])
     const service = new AzureService(dir, store, vault, policy, options)
     await service.refreshRedactor()
@@ -132,6 +89,25 @@ export class AzureService {
   }
 
   async signedIn(account: Account): Promise<boolean> { return this.vault.has(account.id, TOKEN_CACHE) }
+
+  // ------------------------------------------------------------------ the plugin's own tools
+
+  /** The az the plugin runs: its own (installed first if needed), or the azPath option. */
+  async azCommand(log?: (line: string) => void): Promise<string> {
+    if (this.azOverride) return this.azOverride
+    return join(await this.tools.ensure(log), "shims", "az")
+  }
+
+  async azReady(): Promise<boolean> { return !!this.azOverride || this.tools.ready() }
+
+  /**
+   * oc-azure 1.0.6 and earlier kept the Azure CLI directly in <data>/tools; each version now has its own folder there.
+   * Called once the current version is installed; touches nothing the current layout uses.
+   */
+  async removeOldLayout(): Promise<void> {
+    if (this.#customTools) return
+    for (const name of ["bin", ".pixi", "installed", "pixi.toml", "pixi.lock"]) await rm(join(this.dir, "tools", name), { recursive: true, force: true })
+  }
 
   // ------------------------------------------------------------------ per-command CLI state
 
@@ -181,22 +157,23 @@ export class AzureService {
     })
   }
 
-  /** Environment for running the plugin's az against an account's state. */
-  azEnv(configDir: string): NodeJS.ProcessEnv {
+  /** Environment for running the plugin's az against an account's state (its own tools first on PATH, for `az ssh`). */
+  async azEnv(configDir: string): Promise<NodeJS.ProcessEnv> {
+    const shims = await this.tools.ready() ? join(await this.tools.root(), "shims") : undefined
     return {
       ...process.env, AZURE_CONFIG_DIR: configDir, AZURE_CORE_COLLECT_TELEMETRY: "no", AZURE_CORE_NO_COLOR: "true",
       AZURE_CORE_ONLY_SHOW_ERRORS: "true", PYTHONWARNINGS: "ignore",
-      PATH: `${this.tools.shimDir}${delimiter}${process.env.PATH ?? ""}`,
+      PATH: [shims, process.env.PATH].filter(Boolean).join(delimiter),
     }
   }
 
   /** Runs az for the plugin itself (discovery, sign-in, SSH setup) with the account's credentials. */
   async az(account: Account, args: readonly string[], options: { timeoutMs?: number; input?: string } = {}): Promise<AzResult> {
-    const az = await this.tools.ensure()
+    const az = await this.azCommand()
     const runDir = await RunDir.create(join(this.dir, "run"))
     try {
       const { configDir, save } = await this.materialize(account, runDir)
-      const result = await spawnAz(az, args, this.azEnv(configDir), options)
+      const result = await spawnAz(az, args, await this.azEnv(configDir), options)
       await save()
       return result
     } finally { await runDir.remove() }
@@ -220,7 +197,7 @@ export class AzureService {
     const running = this.signIns.get(account.id)
     if (running?.status === "waiting" && running.expiresAt > Date.now()) return running
     running?.cancel()
-    const az = await this.tools.ensure()
+    const az = await this.azCommand()
     const runDir = await RunDir.create(join(this.dir, "run"))
     const configDir = runDir.file("azure")
     await mkdir(configDir, { recursive: true, mode: 0o700 })
@@ -231,7 +208,7 @@ export class AzureService {
       ? ["login", "--service-principal", "-u", account.clientId!, "--tenant", account.tenant!, "-p", `@${secretFile}`]
       : ["login", ...(account.tenant ? ["--tenant", account.tenant] : []), ...(device ? ["--use-device-code"] : []), "--allow-no-subscriptions"]
     if (account.auth === "serviceprincipal" && !(await this.vault.has(account.id, SP_SECRET))) throw new Error(`${account.id} has no client secret yet: ask the user to enter it (azure_request_secret account=${account.id}).`)
-    const env = { ...this.azEnv(configDir), AZURE_CORE_ONLY_SHOW_ERRORS: "false" }
+    const env = { ...(await this.azEnv(configDir)), AZURE_CORE_ONLY_SHOW_ERRORS: "false" }
     const child = spawn(az, args, { env, stdio: ["ignore", "pipe", "pipe"], detached: true })
     const timeoutMs = 15 * 60_000
     const state: SignInState = {
@@ -333,7 +310,9 @@ export class AzureService {
     if (!key) {
       const dir = await mkdtemp(join(tmpdir(), "ocaz-"))
       try {
-        await run("ssh-keygen", ["-q", "-t", "ed25519", "-N", "", "-C", `oc-azure:${account.id}`, "-f", join(dir, "key")])
+        // The plugin's own ssh-keygen (waits for its tools if they are still being installed).
+        const keygen = (await this.tools.binWhenReady("ssh-keygen", 5 * 60_000)) ?? "ssh-keygen"
+        await run(keygen, ["-q", "-t", "ed25519", "-N", "", "-C", `oc-azure:${account.id}`, "-f", join(dir, "key")])
         key = await readFile(join(dir, "key"), "utf8")
       } finally { await rm(dir, { recursive: true, force: true }) }
       await this.vault.set(account.id, SSH_KEY, key)

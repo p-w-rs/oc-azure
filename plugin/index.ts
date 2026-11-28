@@ -18,13 +18,18 @@ export interface AzureOptions {
   readonly azPath?: string
   /** Azure Retail Prices API URL (tests). */
   readonly pricesUrl?: string
+  /** Absolute path for the plugin's own Azure CLI, ssh, scp, sftp and rsync; default `<dataDirectory>/tools`. */
+  readonly toolsDirectory?: string
 }
+
+const OPTION_KEYS = ["dataDirectory", "azPath", "pricesUrl", "toolsDirectory"] as const
 
 export function parseOptions(raw: unknown): AzureOptions {
   const options = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>
-  for (const key of ["dataDirectory", "azPath", "pricesUrl"]) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error(`${PLUGIN_ID}: ${key} must be a string`)
+  for (const key of OPTION_KEYS) if (options[key] !== undefined && typeof options[key] !== "string") throw new Error(`${PLUGIN_ID}: ${key} must be a string`)
   if (options.pricesUrl !== undefined && !/^https?:\/\//.test(options.pricesUrl as string)) throw new Error(`${PLUGIN_ID}: pricesUrl must be an http(s) URL`)
-  return Object.fromEntries(["dataDirectory", "azPath", "pricesUrl"].filter(key => options[key] !== undefined).map(key => [key, options[key]])) as AzureOptions
+  if (options.toolsDirectory !== undefined && !(options.toolsDirectory as string).startsWith("/")) throw new Error(`${PLUGIN_ID}: toolsDirectory must be an absolute path`)
+  return Object.fromEntries(OPTION_KEYS.filter(key => options[key] !== undefined).map(key => [key, options[key]])) as AzureOptions
 }
 
 const SKILL = fileURLToPath(new URL("../skill/SKILL.md", import.meta.url))
@@ -41,6 +46,7 @@ export function createPlugin(): Plugin.Plugin {
         const options = parseOptions(ctx.options)
         const service = await AzureService.open(pluginDataDir(PLUGIN_ID, options.dataDirectory), {
           ...(options.azPath && { azPath: options.azPath }), ...(options.pricesUrl && { pricesUrl: options.pricesUrl }),
+          ...(options.toolsDirectory && { toolsDir: options.toolsDirectory }),
         })
         registrations.push({ dispose: () => service.dispose() })
         const root = sessionRoots(async sessionID => (await ctx.session.get({ sessionID: sessionID as never })).parentID ?? undefined)
@@ -87,8 +93,10 @@ export function createPlugin(): Plugin.Plugin {
           reloading ??= Promise.resolve().then(() => ctx.tool.reload()).catch(error => warn("tool reload failed", error)).finally(() => { reloading = undefined })
         }) })
 
-        // Install the CLI in the background if needed, and keep the running-VM reminder current.
-        if (!(await service.tools.ready())) void service.tools.ensure().catch(error => warn("Azure CLI not installed", error))
+        // The installer sets up the plugin's own Azure CLI, ssh and rsync; this repairs a missing one, removes old
+        // versions (and the single-folder layout of 1.0.6 and earlier). The running-VM reminder is kept current too.
+        void service.tools.ensure().then(() => service.tools.prune()).then(() => service.removeOldLayout())
+          .catch(error => warn("could not install its own Azure CLI, ssh and rsync", error))
         const timer = setInterval(() => {
           void service.store.list().then(accounts => Promise.all(accounts.map(async account => { if (await service.signedIn(account)) await service.rediscover(account) }))).catch(() => {})
         }, 15 * 60_000)

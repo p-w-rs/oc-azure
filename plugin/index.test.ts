@@ -4,8 +4,9 @@ import { spawn } from "node:child_process"
 import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 import type { Plugin } from "@opencode/plugin"
-import { PolicyStore, Vault } from "oc-secure-kit"
+import { PolicyStore, ToolEnv, Vault } from "oc-secure-kit"
 import plugin, { createPlugin, parseOptions, PLUGIN_ID } from "./index.js"
 import { startFakeAz, type FakeAz } from "./testaz.js"
 import { startSshd, type TestSshd } from "./testsshd.js"
@@ -13,7 +14,11 @@ import { startSshd, type TestSshd } from "./testsshd.js"
 const dirs: string[] = []
 let fake: FakeAz
 let sshd: TestSshd
+/** The plugin's own Azure CLI, ssh, scp, sftp and rsync, installed once per tools version and shared by the test runs. */
+const TOOLS_DIR = fileURLToPath(new URL("../.local/test-tools/", import.meta.url))
+const tools = () => new ToolEnv({ plugin: "oc-azure", manifestDir: fileURLToPath(new URL("../tools/", import.meta.url)), dir: TOOLS_DIR })
 before(async () => {
+  await tools().ensure(line => console.log(line))
   sshd = await startSshd()
   fake = await startFakeAz({
     user: "pat@acme.example", vmUser: sshd.user, authorizedKeys: sshd.authorizedKeys,
@@ -41,7 +46,7 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
   const registration = (list: unknown[], item: unknown) => { list.push(item); return { dispose: async () => { const i = list.indexOf(item); if (i >= 0) list.splice(i, 1) } } }
   const rebuild = () => { tools.clear(); for (const transform of transforms) transform({ add: (tool: Tool) => tools.set(tool.name, tool) }) }
   const ctx = {
-    options: { dataDirectory: dir, azPath: fake.az, pricesUrl: fake.pricesUrl, ...options },
+    options: { dataDirectory: dir, toolsDirectory: TOOLS_DIR, azPath: fake.az, pricesUrl: fake.pricesUrl, ...options },
     session: { get: async () => ({ parentID: undefined }), hook: async () => ({ dispose: async () => {} }) },
     permission: {
       hook: async (_: string, callback: any) => registration(hooks.evaluate, callback),
@@ -79,23 +84,29 @@ async function host(reply: "approve" | "reject" = "approve", options: Record<str
     const text = event.result.content
     try { return JSON.parse(text) } catch { return text }
   }
-  /** Runs a command through the native shell path: execute.before, shell create.before, a real sh, execute.after. */
-  const shell = async (command: string, agent = "build") => {
+  /**
+   * Runs a command through the native shell path: execute.before, shell create.before, a real sh, execute.after.
+   * Like OpenCode, the hook gets the shell's whole environment (`path` replaces the server's PATH); `env` in the result
+   * lists only what the plugin changed.
+   */
+  const shell = async (command: string, agent = "build", path = process.env.PATH ?? "") => {
     const c = context(agent)
     const input = { command, description: "test" }
     for (const hook of hooks.before) await hook({ tool: "shell", ...c, input })
-    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: {} as Record<string, string | undefined> }
+    const base = { ...process.env, PATH: path } as Record<string, string | undefined>
+    const create = { command, cwd: dir, timeout: 60_000, shell: "/bin/sh", env: { ...base } }
     for (const hook of hooks.shell) await hook(create)
+    const changed = Object.fromEntries(Object.entries(create.env).filter(([key, value]) => base[key] !== value)) as Record<string, string | undefined>
     const { exit, output } = await new Promise<{ exit: number; output: string }>((resolve, reject) => {
       // The fake az stands in for the plugin's own CLI on PATH.
-      const child = spawn("/bin/sh", ["-c", command.replace(/(^|[;&|]\s*|AZ_ACCOUNT=\S+\s+)az /g, `$1${fake.az} `)], { cwd: dir, env: { ...process.env, ...create.env } as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
+      const child = spawn("/bin/sh", ["-c", command.replace(/(^|[;&|]\s*|AZ_ACCOUNT=\S+\s+)az /g, `$1${fake.az} `)], { cwd: dir, env: create.env as NodeJS.ProcessEnv, stdio: ["ignore", "pipe", "pipe"] })
       let output = ""
       child.stdout.on("data", chunk => { output += chunk }); child.stderr.on("data", chunk => { output += chunk })
       child.on("error", reject)
       child.on("close", code => resolve({ exit: code ?? -1, output }))
     })
     const event = await finish({ tool: "shell", id: c.id, input, status: "completed", result: { output: { exitCode: exit, wallTimeSeconds: 0.01, output }, content: [{ type: "text", text: output }], metadata: { status: "completed", truncated: false, exit } } })
-    return { exit, text: event.result.content[0].text as string, env: create.env }
+    return { exit, text: event.result.content[0].text as string, env: changed }
   }
   const signIn = async (id = "work", input: Record<string, unknown> = {}) => {
     await call("azure_account_upsert", { id, tenant: "acme.example", ...input })
@@ -197,6 +208,23 @@ test("SSH into a Linux VM: key added with az vm user update, then the agent's ow
   const ran = await h.shell(`sed -i.bak 's/^  HostName 127.0.0.1/  HostName 127.0.0.1\\n  Port ${sshd.port}/' "$AZURE_SSH_CONFIG" 2>/dev/null || sed -i '' 's/^  HostName 127.0.0.1/  HostName 127.0.0.1\\
   Port ${sshd.port}/' "$AZURE_SSH_CONFIG"; ssh -F "$AZURE_SSH_CONFIG" az-work-dev-box 'echo VM_OK'`)
   assert.match(ran.text, /VM_OK/, ran.text)
+  // In a shell whose PATH has only the OS folders, VM commands run the plugin's own ssh, scp and rsync (the port on
+  // the command line wins over the config, so no edit is needed here).
+  const shims = join(await tools().root(), "shims")
+  const rsync = (await tools().bin("rsync"))!
+  const bare = "/usr/bin:/bin"
+  const port = sshd.port
+  const own = await h.shell([
+    "command -v ssh scp sftp rsync", "ssh -V 2>&1", "printf 'payload\\n' > payload.txt",
+    `scp -q -P ${port} -F "$AZURE_SSH_CONFIG" payload.txt az-work-dev-box:${sshd.home}/via-scp.txt`,
+    `rsync -q -e "ssh -F '$AZURE_SSH_CONFIG' -p ${port}" --rsync-path='${rsync}' payload.txt az-work-dev-box:${sshd.home}/via-rsync.txt`,
+    `ssh -F "$AZURE_SSH_CONFIG" -p ${port} az-work-dev-box cat ${sshd.home}/via-scp.txt ${sshd.home}/via-rsync.txt`,
+  ].join(" && "), "build", bare)
+  assert.equal(own.exit, 0, own.text)
+  assert.deepEqual(own.text.split("\n").slice(0, 4), ["ssh", "scp", "sftp", "rsync"].map(name => join(shims, name)))
+  assert.match(own.text, /^OpenSSH_10\./m, "conda-forge's OpenSSH")
+  assert.equal(own.text.match(/^payload$/gm)?.length, 2, own.text)
+  assert.equal(own.env.PATH, `${shims}:${bare}`)
   const windows = await h.shell(`ssh -F "$AZURE_SSH_CONFIG" az-work-win-agent true`)
   assert.match(windows.text, /runs Windows; use az vm run-command invoke/)
   await assert.rejects(h.call("azure_ssh_setup", { vm: "old-box" }), /No running VM/)

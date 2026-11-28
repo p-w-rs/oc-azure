@@ -49,7 +49,7 @@ export function createAdmin(deps: AdminDeps) {
       session = { root, cells: (doc.sessions[root]?.entities ?? {}) as Record<string, Record<string, Effect>> }
     }
     const view = {
-      cli: (await service.tools.ready()) ? "ready" as const : installing ? "installing" as const : "missing" as const,
+      cli: (await service.azReady()) ? "ready" as const : installing ? "installing" as const : "missing" as const,
       revision: doc.revision, accounts: views, agents,
       defaults: Object.fromEntries(CAPABILITIES.map(capability => [capability, defaultEffect(capability)])),
       cells: Object.fromEntries(Object.entries(doc.entities).map(([entity, policy]) => [entity, policy.agents])) as StateView["cells"],
@@ -104,7 +104,7 @@ export function createAdmin(deps: AdminDeps) {
 
   async function installCli() {
     installing = true
-    try { await service.tools.ensure() } finally { installing = false }
+    try { await service.azCommand() } finally { installing = false }
     return { ready: true }
   }
 

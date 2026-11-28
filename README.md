@@ -11,8 +11,17 @@ Pixi.
 
 ## How it works
 
-- The plugin installs its own pinned Azure CLI (Python, via Pixi, about 300 MB,
-  once) and puts it first on `PATH` for commands that use `az`.
+- The plugin brings its own tools: a pinned Azure CLI (Python), `ssh`, `scp`,
+  `sftp`, `rsync` and `ssh-keygen`, conda-forge and PyPI packages installed with
+  Pixi into `~/.local/share/oc-azure/tools` (about 490 MB, once per version).
+  `pixi run --locked install` sets them up, and the plugin repairs them when
+  OpenCode loads it. Commands that use `az` or `$AZURE_SSH_CONFIG` run with these
+  tools first on their `PATH`, so they work the same on every computer, even one
+  without an Azure CLI, OpenSSH or rsync. Everything else stays plain OpenCode.
+  Until the tools are installed (for example, after an offline install), `az`
+  commands are told to wait and ssh uses the system's, with a note. Older
+  versions of the tools, and the single-folder layout of oc-azure 1.0.6 and
+  earlier, are removed automatically. Nothing is installed system-wide.
 - Each such command gets a private, temporary CLI profile with that account's
   token cache. Refreshed tokens are saved back encrypted; nothing is left in
   `~/.azure`, and tokens the CLI prints are masked.
@@ -67,11 +76,11 @@ always** on a prompt writes allow. Azure's own roles still apply.
 Requires the current [OpenCode](https://opencode.ai) (2.4.2; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
-git clone https://github.com/p-w-rs/oc-azure.git && cd oc-azure
-pixi run --locked install          # runs the tests, then installs a verified snapshot into your OpenCode config
+pixi exec git clone https://github.com/p-w-rs/oc-azure.git && cd oc-azure   # git from conda-forge
+pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-Restart OpenCode (or `/reload`). Then open **Settings → Azure** (or `/azure` in a session) and add an account, or from a terminal: `pixi run signin work --tenant company.com`.
+OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → Azure** (or `/azure` in a session) and add an account, or from a terminal: `pixi run signin work --tenant company.com`.
 Agents can also set things up for you when you ask.
 
 ```sh
@@ -80,12 +89,13 @@ pixi run --locked rollback         # back to the previous snapshot
 pixi run --locked uninstall        # removes only this plugin's entry; your data stays
 ```
 
-Updating: `git pull && pixi run --locked install`. Accounts, sign-ins and permissions live in
+Updating: `pixi exec git pull && pixi run --locked install`. Accounts, sign-ins and permissions live in
 `~/.local/share/oc-azure` and survive updates; move them between computers with **Export** / **Import** in the view.
 
 ## Development
 
 ```sh
-pixi run --locked test            # fake az (profile/token-cache behavior) + a real local sshd
+pixi run --locked test            # fake az (profile/token-cache behavior) + a real local sshd;
+                                  # installs the plugin's own tools once into .local/test-tools
 pixi run --locked smoke-host      # real OpenCode CLI (pinned in the script), scripted model, fake az
 ```

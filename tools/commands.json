@@ -1,0 +1,7 @@
+{
+  "az": { "program": "python", "args": ["-W", "ignore", "-m", "azure.cli"], "env": { "AZURE_CORE_COLLECT_TELEMETRY": "no" } },
+  "ssh": {},
+  "scp": {},
+  "sftp": {},
+  "rsync": {}
+}
