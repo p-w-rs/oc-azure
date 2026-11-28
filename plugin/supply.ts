@@ -1,5 +1,5 @@
 import { join } from "node:path"
-import { RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
+import { exitCode, RunDir, type ShellCaller, type Supply } from "oc-secure-kit"
 import { classifyAz, findAzCalls, SSH_KEY, vmAlias, type Account, type VmSummary } from "./model.js"
 import { publicKeyOf, TOKEN_PATTERNS, type AzureService } from "./service.js"
 
@@ -97,7 +97,7 @@ export async function prepareCommand(service: AzureService, command: string, cal
 
 /** Tip after a failed command that used VM aliases without the plugin's config. */
 export function sshTip(command: string, result: unknown): string | undefined {
-  if (!/\baz-[a-z0-9-]+/.test(command) || SSH_REFERENCE.test(command) || !/\bssh|scp|rsync\b/.test(command)) return undefined
+  if (exitCode(result) === 0 || !/\baz-[a-z0-9-]+/.test(command) || SSH_REFERENCE.test(command) || !/\bssh|scp|rsync\b/.test(command)) return undefined
   return /Could not resolve hostname|ssh: connect/.test(JSON.stringify(result ?? "")) ? `VM aliases only work with the plugin's config: ssh -F "$${SSH_CONFIG_VAR}" <alias>, or rsync -e "ssh -F '$${SSH_CONFIG_VAR}'" …` : undefined
 }
 

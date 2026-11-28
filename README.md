@@ -6,7 +6,7 @@ costs, Entra ID and Microsoft Graph, Azure DevOps and Azure AI. The plugin keeps
 a separate Microsoft sign-in per account, supplies it only to the commands that
 run `az`, and checks **what each command does** against a permission table:
 reads run, ordinary changes run, and creating or starting billable resources,
-deleting and role/directory changes ask. macOS and Linux; OpenCode 2.2.6+ and
+deleting and role/directory changes ask. macOS and Linux; the current OpenCode (2.4.2) and
 Pixi.
 
 ## How it works
@@ -64,7 +64,7 @@ always** on a prompt writes allow. Azure's own roles still apply.
 
 ## Install
 
-Requires [OpenCode](https://opencode.ai) 2.2.6+ (CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
+Requires the current [OpenCode](https://opencode.ai) (2.4.2; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
 
 ```sh
 git clone https://github.com/p-w-rs/oc-azure.git && cd oc-azure
@@ -87,5 +87,5 @@ Updating: `git pull && pixi run --locked install`. Accounts, sign-ins and permis
 
 ```sh
 pixi run --locked test            # fake az (profile/token-cache behavior) + a real local sshd
-pixi run --locked smoke-host      # real OpenCode 2.2.6 CLI, scripted model, fake az
+pixi run --locked smoke-host      # real OpenCode CLI (pinned in the script), scripted model, fake az
 ```

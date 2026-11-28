@@ -1,6 +1,7 @@
 import { test } from "node:test"
 import assert from "node:assert/strict"
 import { classifyAz, classifyRestCall, defaultEffect, findAzCalls, normalizeAccount, shellSegments, vmAlias } from "./model.js"
+import { sshTip } from "./supply.js"
 
 test("accounts: defaults and validation", () => {
   assert.deepEqual(normalizeAccount({ id: "work", tenant: "contoso.com" }, new Date(0)), { id: "work", auth: "browser", tenant: "contoso.com", updatedAt: "1970-01-01T00:00:00.000Z" })
@@ -58,4 +59,11 @@ test("az rest calls are classified by method and URL", () => {
 test("defaults: reads, changes and SSH allowed; costs, deletes, admin, unknown writes ask", () => {
   for (const capability of ["resources-read", "resources-write", "identity-write", "ssh", "manage"]) assert.equal(defaultEffect(capability), "allow")
   for (const capability of ["resources-spend", "resources-delete", "identity-admin", "ai-spend", "other-write", "remove"]) assert.equal(defaultEffect(capability), "ask")
+})
+
+test("the VM alias tip follows only an ssh that failed", () => {
+  const failed = { output: { exitCode: 255, wallTimeSeconds: 0.1, output: "ssh: Could not resolve hostname az-work-vm1: nodename nor servname provided" }, content: [{ type: "text", text: "ssh: Could not resolve hostname az-work-vm1" }] }
+  assert.match(sshTip("ssh az-work-vm1 uptime", failed)!, /VM aliases only work with the plugin's config/)
+  assert.equal(sshTip("ssh az-work-vm1 uptime", { ...failed, output: { ...failed.output, exitCode: 0 } }), undefined, "a command that worked gets no tip")
+  assert.equal(sshTip('ssh -F "$AZURE_SSH_CONFIG" az-work-vm1 uptime', failed), undefined, "already uses the plugin's config")
 })
