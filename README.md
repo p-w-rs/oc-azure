@@ -47,7 +47,7 @@ the sign-in.
 
 | Tool | |
 |---|---|
-| `azure_list` | Accounts, subscriptions, running VMs with estimated $/hr (Azure list prices) and SSH aliases; also in the tool description, so agents remember to deallocate what they started |
+| `azure_list` | Accounts, subscriptions, running VMs with estimated $/hr (Azure list prices) and SSH aliases. The tool description lists only accounts and subscriptions, so it stays fixed and prompt caching keeps working |
 | `azure_ssh_setup` | Adds the plugin's SSH key to a running Linux VM (`az vm user update`; no restart) |
 | `azure_account_upsert` / `_remove`, `azure_signin`, `azure_refresh`, `azure_request_secret` | Setup |
 

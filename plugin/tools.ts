@@ -16,7 +16,6 @@ export interface ToolDefinition {
 
 const json = (value: unknown) => ({ content: JSON.stringify(value, null, 2) })
 const ACCOUNT = { type: "string", description: "Account id (optional when there is only one account)" }
-const money = (value: number) => `$${value < 10 ? value.toFixed(2) : Math.round(value).toLocaleString("en-US")}`
 
 export const USAGE = [
   "Load the 'azure' skill before non-trivial Azure work (resources, VMs, Entra/Graph, DevOps, AI, costs).",
@@ -25,20 +24,19 @@ export const USAGE = [
   "VMs cost money while running: state the size and estimated $/hr before creating or starting one; deallocate VMs you started when the work is done.",
 ].join("\n")
 
+// The tool description carries only facts that rarely change (identities, subscriptions). Running VMs and their cost
+// change all the time, and every change of a tool description makes providers re-read every session's whole
+// conversation; they are in azure_list's result.
 function describe(account: Account, discovery: Discovery | undefined): string[] {
   const subs = discovery?.subscriptions ?? []
   const current = subs.find(sub => sub.isDefault)
   const head = `  ${account.id}: ${discovery?.checkedAt && subs.length ? `${discovery.name ?? discovery.user ?? "signed in"}${discovery.user && discovery.name ? ` (${discovery.user})` : ""}; subscriptions ${subs.map(sub => sub.name).join(", ")}${current ? ` (default ${current.name})` : ""}` : discovery?.checkedAt ? "signed in, no subscriptions" : "not signed in"}${account.label ? ` — ${account.label}` : ""}${discovery?.error ? ` [problem: ${discovery.error.slice(0, 140)}]` : ""}`
-  const running = (discovery?.running ?? []).map(vm =>
-    `    running: ${vm.name} (${vm.subscription}/${vm.resourceGroup}, ${vm.size}${vm.costPerHr !== undefined ? `, ~${money(vm.costPerHr)}/hr` : ""}${vm.os === "windows" ? ", Windows" : vm.publicIp ? `, ssh alias ${vmAlias(account.id, vm)}` : ", no public IP"})`)
-  return [head, ...running.slice(0, 20), ...(running.length > 20 ? [`    …and ${running.length - 20} more running`] : [])]
+  return [head]
 }
 
 export function inventory(accounts: readonly Account[], discovery: Record<string, Discovery>): string {
   if (!accounts.length) return "No Azure accounts are configured yet. Create one with azure_account_upsert, then azure_signin."
-  const burn = accounts.reduce((sum, account) => sum + (discovery[account.id]?.running ?? []).reduce((s, vm) => s + (vm.costPerHr ?? 0), 0), 0)
-  return ["Azure accounts (Microsoft identities; az in your shell uses them):", ...accounts.flatMap(account => describe(account, discovery[account.id])),
-    ...(burn > 0 ? [`  Running VMs cost about ${money(burn)}/hr together (list prices, as of the last check). Many belong to colleagues: only stop VMs you started or the user names.`] : [])].join("\n")
+  return ["Azure accounts (Microsoft identities; az in your shell uses them; azure_list shows running VMs with their estimated $/hr):", ...accounts.flatMap(account => describe(account, discovery[account.id]))].join("\n")
 }
 
 export function createTools(service: AzureService): ToolDefinition[] {

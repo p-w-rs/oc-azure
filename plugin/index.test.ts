@@ -141,9 +141,10 @@ test("browser sign-in through az; inventory with subscriptions, running VMs, lis
   await new Promise(r => setTimeout(r, 30))
   const description = h.tools.get("azure_list")!.description
   assert.match(description, /work: Pat Lee \(pat@acme\.example\); subscriptions dev, prod \(default dev\)/)
-  assert.match(description, /running: dev-box \(dev\/rg-dev, Standard_B2s, ~\$0\.04\/hr, ssh alias az-work-dev-box\)/, "Linux pay-as-you-go price, not Spot or Windows")
-  assert.match(description, /running: win-agent \(dev\/rg-build, Standard_D4s_v5, ~\$0\.38\/hr, Windows\)/)
-  assert.match(description, /Running VMs cost about \$0\.43\/hr together/)
+  assert.doesNotMatch(description, /dev-box|win-agent|0\.43/, "running VMs stay out of the tool description (it would break every session's prompt cache)")
+  const listed = await h.call("azure_list", {})
+  const running = listed.accounts[0].running
+  assert.deepEqual(running.map((vm: any) => [vm.name, vm.costPerHr, vm.sshAlias ?? null]), [["dev-box", 0.0416, "az-work-dev-box"], ["win-agent", 0.384, null]], "Linux pay-as-you-go price, not Spot or Windows; aliases for Linux VMs")
   const cache = (await (await h.vault()).get("work", "az-token-cache"))!
   assert.match(cache, /RefreshToken/)
   assert.ok(!JSON.stringify(await h.call("azure_list", {})).includes("eyJ"), "no tokens in tool output")

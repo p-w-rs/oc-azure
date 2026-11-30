@@ -88,8 +88,15 @@ export function createPlugin(): Plugin.Plugin {
           }))
         } catch (error) { warn("skill not registered", error) }
 
+        // Reload only when a tool description changes (accounts, sign-in, subscriptions), not for every refresh of the
+        // running VMs: each change of the tool list makes providers re-read whole conversations.
         let reloading: Promise<void> | undefined
+        const shown = () => JSON.stringify(tools.map(tool => tool.description()))
+        let lastShown = shown()
         registrations.push({ dispose: service.store.onChange(() => {
+          const now = shown()
+          if (now === lastShown) return
+          lastShown = now
           reloading ??= Promise.resolve().then(() => ctx.tool.reload()).catch(error => warn("tool reload failed", error)).finally(() => { reloading = undefined })
         }) })
 
