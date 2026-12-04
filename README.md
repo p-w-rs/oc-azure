@@ -71,6 +71,12 @@ costs, deletes, admin and unknown writes ask. Every cell is editable in the GUI
 (`/azure`, the Review-pane **+** menu, or **Settings → Azure**); **Allow
 always** on a prompt writes allow. Azure's own roles still apply.
 
+## In the terminal
+
+The OpenCode TUI has the same view: type `/azure` (or pick it in the command palette,
+Ctrl-P). It shows your accounts, sign-in in the browser or with a code, a service principal's secret, the default subscription, installing the plugin's Azure CLI, permissions, and export and import. Secrets are typed into a masked field and go straight to the plugin,
+as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+
 ## Install
 
 Requires the current [OpenCode](https://opencode.ai) (2.4.3; CLI or Desktop) and [Pixi](https://pixi.sh); macOS or Linux.
