@@ -53,6 +53,7 @@ const ownSsh = path.join(await ownTools.root(), "shims", "ssh")
 const calls = [
   { name: "azure_account_upsert", input: { id: "work", tenant: "acme.example", label: "Work" } },
   { name: "azure_signin", input: { account: "work", wait: 30 } },
+  { name: "azure_list", input: { account: "work" } },
   { name: "shell", input: { description: "Who am I", command: "command -v ssh; az account show --query user.name -o tsv" } },
   { name: "shell", input: { description: "Token", command: "az account get-access-token" } },
   { name: "shell", input: { description: "Create a VM", command: "az vm create -g rg-me -n scratch1 --image Ubuntu2404 --size Standard_B2s" } },
@@ -122,9 +123,10 @@ try {
   assert.doesNotMatch(stderr, /\[oc-azure\] (disabled|could not|tool reload failed|skill not registered)/, "no plugin warnings")
   assert.match(descriptions[0], /No Azure accounts are configured yet/)
   assert.match(descriptions.at(-1), /work: Pat Lee \(pat@acme\.example\); subscriptions dev, prod/, "inventory refreshed live")
-  assert.match(descriptions.at(-1), /running: dev-box .*ssh alias az-work-dev-box/)
+  assert.doesNotMatch(descriptions.at(-1), /dev-box|scratch1|\$\d/, "live data stays out of the tool description (a change would re-read the whole cached request)")
   assert.match(prompts[0], /azure/, "the azure skill is offered")
   const all = toolResults.join("\n")
+  assert.match(all, /"name": "dev-box"[\s\S]*?"sshAlias": "az-work-dev-box"/, "azure_list shows the running VM with its ssh alias")
   assert.match(all, /"status": "done"/, "sign-in completed")
   assert.match(all, /pat@acme\.example/, "the agent's az was signed in")
   assert.ok(all.includes(ownSsh), `az commands get the plugin's own tools first on PATH (${ownSsh})`)
