@@ -1,7 +1,7 @@
 import { after, before, test } from "node:test"
 import assert from "node:assert/strict"
 import { spawn } from "node:child_process"
-import { mkdtemp, readdir, readFile, rm } from "node:fs/promises"
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -247,8 +247,12 @@ test("GUI admin: device-code sign-in, default subscription, export and import", 
   assert.equal((await h.rpc().state({})).accounts[0].subscriptions.find((sub: { isDefault: boolean }) => sub.isDefault).name, "prod")
   assert.ok(!JSON.stringify(state).includes("eyJ"), "no tokens in the GUI")
   const exported = await h.rpc().exportBundle({ passphrase: "export passphrase 1" })
+  const bundleDir = await mkdtemp(join(tmpdir(), "bundle-"))
+  const bundlePath = join(bundleDir, exported.name)
+  await writeFile(bundlePath, exported.content)
   const other = await host()
-  await other.rpc().applyImport({ content: exported.content, passphrase: "export passphrase 1", mode: "merge" })
+  await other.rpc().applyImport({ path: bundlePath, passphrase: "export passphrase 1", mode: "merge" })
+  await rm(bundleDir, { recursive: true, force: true })
   const moved = await other.shell("az account show")
   assert.match(moved.text, /pat@acme\.example/, "the imported sign-in works on the new install")
   await h.rpc().signOut({ id: "work" })

@@ -41,7 +41,7 @@ the sign-in.
 |---|---|
 | `browser` (default) | Microsoft sign-in in a browser on the OpenCode computer: SSO, MFA, Conditional Access |
 | `device` | A code at microsoft.com/devicelogin on any device (remote servers) |
-| `serviceprincipal` | App id + tenant; the client secret is entered in the GUI or with `pixi run secret-set` |
+| `serviceprincipal` | App id + tenant; the client secret is entered in Settings › Accounts or with `pixi run secret-set` |
 
 ## What agents get
 
@@ -67,15 +67,15 @@ no public IP), Graph (mail, Teams, SharePoint), DevOps and Azure AI.
 Per account, for resources, Entra ID & Microsoft 365, Azure DevOps, AI services
 and CLI/other: read, change, **create/start (costs)**, delete, roles & admin;
 plus SSH into VMs and edit/remove account. Defaults: reads, changes and SSH run;
-costs, deletes, admin and unknown writes ask. Every cell is editable in the GUI
-(`/azure`, the Review-pane **+** menu, or **Settings → Azure**); **Allow
+costs, deletes, admin and unknown writes ask. Every cell is editable in the Azure tab of **Settings › Accounts**
+in the Desktop app, or with `/azure` in the terminal; **Allow
 always** on a prompt writes allow. Azure's own roles still apply.
 
 ## In the terminal
 
 The OpenCode TUI has the same view: type `/azure` (or pick it in the command palette,
 Ctrl-P). It shows your accounts, sign-in in the browser or with a code, a service principal's secret, the default subscription, installing the plugin's Azure CLI, permissions, and export and import. Secrets are typed into a masked field and go straight to the plugin,
-as in the desktop app; the agent only learns that they are set. The desktop app is unchanged.
+as in the desktop app; the agent only learns that they are set.
 
 ## Install
 
@@ -86,7 +86,9 @@ pixi exec git clone https://github.com/p-w-rs/oc-azure.git && cd oc-azure   # gi
 pixi run --locked install          # runs the tests, sets up its own tools, then installs a verified snapshot
 ```
 
-OpenCode picks up the change by itself (or use `/reload`). Then open **Settings → Azure** (or `/azure` in a session) and add an account, or from a terminal: `pixi run signin work --tenant company.com`.
+OpenCode picks up the change by itself (or use `/reload`).
+Then open **Settings › Accounts › Azure** (or `/azure` in a
+session) and add an account, or from a terminal: `pixi run signin work --tenant company.com`.
 Agents can also set things up for you when you ask.
 
 ```sh

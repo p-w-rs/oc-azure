@@ -1,0 +1,16 @@
+#:schema ../node_modules/@opencode/plugin-gui/gui-experimental/plugin.schema.json
+id = "oc-azure"
+name = "Azure"
+version = "1.2.0"
+contract = "1.22"
+entry = "init.ts"
+description = "The Azure tab of Settings › Accounts: sign-in and what agents may do"
+capabilities = ["server-rpc"]
+license = "UNLICENSED"
+
+[[settings_search]]
+id = "accounts"
+page = "accounts"
+title = "Accounts › Azure"
+description = "Azure sign-in and permissions for agents"
+keywords = "azure az cli vm subscription tenant entra oc-azure export import"
